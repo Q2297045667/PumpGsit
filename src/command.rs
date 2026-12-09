@@ -117,7 +117,7 @@ fn toggle_branch(base: u32, slot: usize) -> CommandNode {
 }
 
 /// Registers seven command trees, including their original GSit aliases and permission groups.
-pub fn register(ctx: &Context) -> Result<(), String> {
+pub async fn register(ctx: &Context) -> Result<(), String> {
     for &(group, children) in GROUPS {
         if group != "*" {
             for leaf in children {
@@ -129,7 +129,7 @@ pub fn register(ctx: &Context) -> Result<(), String> {
     permission(ctx, "reload", true, &[])?;
     permission(ctx, "command", false, &[])?;
     permission(ctx, "prefs", false, &[])?;
-    prefs::register(ctx);
+    prefs::register(ctx).await;
     let commands: &[(&[&str], &str, &str)] = &[
         (
             &["pumpgsit", "gsit", "sit"],
@@ -169,7 +169,7 @@ pub fn register(ctx: &Context) -> Result<(), String> {
             cmd.then(toggle_branch(base, 1));
         }
         cmd.then(tail(base));
-        ctx.register_command(cmd, &format!("PumpGsit:{perm}"));
+        ctx.register_command(cmd, format!("PumpGsit:{perm}")).await;
     }
     Ok(())
 }

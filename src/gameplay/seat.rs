@@ -53,6 +53,14 @@ struct Seat {
     surface: Position,
     vehicle_y: f64,
     activity: Activity,
+    dismount: Dismount,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Dismount {
+    Mounted,
+    AwaitingVehicleExit,
+    Accepted,
 }
 
 type Riders<T> = LazyLock<State<HashMap<u32, T>>>;
@@ -61,9 +69,21 @@ static SEATS: Riders<Seat> = LazyLock::new(State::default);
 struct PendingReturn {
     rider: Uuid,
     world: String,
-    destination: Position,
+    position: ReturnPosition,
     ready: bool,
 }
+struct ReturnPosition {
+    standing: Position,
+    disconnect_y: f64,
+}
+
+impl ReturnPosition {
+    /// Paper leaves a departing passenger no lower than its block seat.
+    fn on_disconnect(self) -> Position {
+        (self.standing.0, self.disconnect_y, self.standing.2)
+    }
+}
+
 static RETURNS: Riders<PendingReturn> = LazyLock::new(State::default);
 /// GSit tracks ordinary seats separately from its four stationary poses on a block.
 #[derive(Clone, Copy, PartialEq)]
@@ -348,8 +368,9 @@ pub async fn start(
     } else {
         BlockUse::Sit(key)
     };
-    let _guard = reserve(rider.get_id(), &name, Some(block_use))?;
-    forget_return(rider.get_id());
+    let rider_id = rider.get_id();
+    let _guard = reserve(rider_id, &name, Some(block_use))?;
+    forget_return(rider_id);
     if !cfg.same_block_rest {
         let occupied = SEATS.with_borrow(|m| {
             m.values()
@@ -393,23 +414,22 @@ pub async fn start(
     vehicle.set_invulnerable(true);
     vehicle.set_silent(true);
     vehicle.set_rotation(yaw, 0.0);
-    if !rider.is_valid() || rider.get_vehicle().is_some() || player.get_world().get_id() != name {
+    let rider_uuid = player.get_id();
+    if !rider.is_valid()
+        || rider.get_vehicle().is_some()
+        || player.get_world().get_id() != name
+        || world.get_entity_by_id(rider_id as i32).is_none()
+    {
         vehicle.remove();
         return Err("state");
     }
-    vehicle.add_passenger(player.as_entity()).await;
-    if !mounted(player, id) {
-        vehicle.remove();
-        return Err("refused");
-    }
-    vehicle.add_scoreboard_tag(TAG);
     // The bottom step is suitable for the model, but a standing player needs full headroom.
     if kind == Activity::Sit && stairs && prop("half", "bottom") {
         surface.1 = f64::from(pos.y) + height;
     }
     let seat = Seat {
-        rider: rider.get_id(),
-        rider_uuid: player.get_id(),
+        rider: rider_id,
+        rider_uuid,
         vehicle: id,
         world: name,
         block: Some(key),
@@ -418,8 +438,19 @@ pub async fn start(
         surface,
         vehicle_y,
         activity: kind,
+        dismount: Dismount::Mounted,
     };
+    // The client can receive the mount and disconnect before add_passenger returns.
     SEATS.with_borrow_mut(|m| m.insert(seat.rider, seat));
+    vehicle.add_passenger(player.as_entity()).await;
+    if !mounted(player, id) || !SEATS.with_borrow(|m| m.contains_key(&rider_id)) {
+        if world.get_entity_by_id(rider_id as i32).is_some() {
+            SEATS.with_borrow_mut(|m| m.remove(&rider_id));
+        }
+        vehicle.remove();
+        return Err("refused");
+    }
+    vehicle.add_scoreboard_tag(TAG);
     Ok(resting_surface)
 }
 
@@ -530,25 +561,29 @@ pub async fn stack(player: &Player, target_id: u32, server: &Server) -> bool {
         surface,
         vehicle_y: surface.1,
         activity: Activity::PlayerSit,
+        dismount: Dismount::Mounted,
     };
     SEATS.with_borrow_mut(|m| m.insert(seat.rider, seat));
     true
 }
 
 /// Selects the saved starting position, the standing surface, or the base of a player stack.
-fn return_position(seat: &Seat, world: &World, disconnect: bool) -> Option<Position> {
+fn return_position(seat: &Seat, world: &World, getting_up: bool) -> Option<ReturnPosition> {
     let cfg = config();
     if seat.block.is_some() {
-        let mut position = if cfg.get_up_return {
+        let standing = if cfg.get_up_return {
             seat.original
         } else {
             seat.surface
         };
-        if disconnect {
-            // Paper dismounts the departing passenger no lower than the removed vehicle.
-            position.1 = position.1.max(seat.vehicle_y);
-        }
-        return Some(position);
+        return Some(ReturnPosition {
+            standing,
+            disconnect_y: if getting_up || seat.dismount == Dismount::Accepted {
+                standing.1
+            } else {
+                standing.1.max(seat.vehicle_y)
+            },
+        });
     }
     if !cfg.player_sit.bottom_return {
         return None;
@@ -560,7 +595,11 @@ fn return_position(seat: &Seat, world: &World, disconnect: bool) -> Option<Posit
     {
         bottom = parent;
     }
-    Some(bottom.get_position())
+    let standing = bottom.get_position();
+    Some(ReturnPosition {
+        standing,
+        disconnect_y: standing.1,
+    })
 }
 
 /// Removes only the tagged display owned by this session and closes its pose for all viewers.
@@ -584,9 +623,10 @@ pub async fn stop(player: &Player, server: &Server, reposition: bool) {
         return;
     };
     let world = player.get_world();
+    let was_mounted = mounted(player, seat.vehicle);
     if reposition
         && world.get_id() == seat.world
-        && let Some(location) = return_position(&seat, &world, false)
+        && let Some(position) = return_position(&seat, &world, was_mounted)
     {
         // Keep this available to the leave callback even if the player quits during dismount.
         RETURNS.with_borrow_mut(|m| {
@@ -595,13 +635,13 @@ pub async fn stop(player: &Player, server: &Server, reposition: bool) {
                 PendingReturn {
                     rider: seat.rider_uuid,
                     world: seat.world.clone(),
-                    destination: location,
+                    position,
                     ready: false,
                 },
             )
         });
     }
-    if mounted(player, seat.vehicle) {
+    if was_mounted {
         player.as_entity().set_vehicle(None).await;
         if mounted(player, seat.vehicle) {
             forget_return(id);
@@ -620,14 +660,16 @@ pub async fn disconnect(player: &Player, server: &Server) {
     let world = player.get_world();
     let name = world.get_id();
     let position = match &seat {
-        Some(seat) if seat.world == name => return_position(seat, &world, true),
+        Some(seat) if seat.world == name => return_position(seat, &world, false),
         _ => pending
             .filter(|entry| entry.world == name)
-            .map(|entry| entry.destination),
+            .map(|entry| entry.position),
     };
     // Pumpkin already unlinked the passenger. A departing client cannot acknowledge a dismount.
     if let Some(position) = position {
-        player.teleport(position, None, None, world).await;
+        player
+            .teleport(position.on_disconnect(), None, None, world)
+            .await;
     }
     if let Some(seat) = seat {
         remove_visuals(&seat, player, server).await;
@@ -680,12 +722,20 @@ pub async fn reconcile(server: &Server) {
     for (id, uuid) in ready {
         // World removal precedes the leave callback. Preserve its return until that callback runs.
         if let Some(player) = server.get_player_by_uuid(uuid)
-            && let Some(entry) = RETURNS.with_borrow_mut(|m| m.remove(&id))
+            && player.as_entity().get_id() == id
+            && let Some(entry) = RETURNS.with_borrow_mut(|m| {
+                // An earlier teleport may have yielded while this rider took another seat.
+                if m.get(&id)?.ready {
+                    m.remove(&id)
+                } else {
+                    None
+                }
+            })
             && player.as_entity().get_vehicle().is_none()
             && player.get_world().get_id() == entry.world
         {
             player
-                .teleport(entry.destination, None, None, player.get_world())
+                .teleport(entry.position.standing, None, None, player.get_world())
                 .await;
         }
     }
@@ -693,6 +743,7 @@ pub async fn reconcile(server: &Server) {
         m.values()
             .map(|seat| {
                 (
+                    seat.rider,
                     seat.rider_uuid,
                     seat.vehicle,
                     seat.block.zip(seat.support_state),
@@ -700,8 +751,11 @@ pub async fn reconcile(server: &Server) {
             })
             .collect::<Vec<_>>()
     });
-    for (rider, vehicle, support) in seats {
+    for (id, rider, vehicle, support) in seats {
         if let Some(p) = server.get_player_by_uuid(rider) {
+            if PENDING.with_borrow(|m| m.contains_key(&id)) {
+                continue;
+            }
             let lost_support = config().get_up_break
                 && support.is_some_and(|((x, y, z), initial_state)| {
                     let world = p.get_world();
@@ -712,8 +766,9 @@ pub async fn reconcile(server: &Server) {
                 });
             if !mounted(&p, vehicle) || lost_support {
                 // An earlier rider's dismount may have yielded while this player took another seat.
-                let id = p.as_entity().get_id();
-                if SEATS.with_borrow(|m| m.get(&id).is_some_and(|s| s.vehicle == vehicle)) {
+                if p.as_entity().get_id() == id
+                    && SEATS.with_borrow(|m| m.get(&id).is_some_and(|s| s.vehicle == vehicle))
+                {
                     stop(&p, server, true).await
                 }
             }
@@ -728,6 +783,19 @@ pub fn veto_dismount(id: u32, vehicle: u32) -> bool {
             m.get(&id)
                 .is_some_and(|s| s.vehicle == vehicle && s.block.is_some())
         })
+}
+
+/// Pumpkin unlinks only if both events finish uncancelled, and skips both on disconnect.
+pub fn dismount_result(id: u32, vehicle: u32, cancelled: bool, vehicle_exit: bool) {
+    SEATS.with_borrow_mut(|m| {
+        if let Some(seat) = m.get_mut(&id).filter(|s| s.vehicle == vehicle) {
+            seat.dismount = match (cancelled, vehicle_exit, seat.dismount) {
+                (false, false, _) => Dismount::AwaitingVehicleExit,
+                (false, true, Dismount::AwaitingVehicleExit) => Dismount::Accepted,
+                _ => Dismount::Mounted,
+            };
+        }
+    });
 }
 
 /// Removes an abandoned private entity while preserving active sessions and unrelated displays.

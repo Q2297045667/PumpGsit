@@ -122,7 +122,7 @@ impl Guest for PumpGsit {
         SETTINGS.set(Some(Arc::new(cfg)));
         let ctx = Arc::new(ctx);
         HOST.set(Some(Arc::clone(&ctx)));
-        command::register(&ctx)?;
+        command::register(&ctx).await?;
         events::register(&ctx);
         for world in ctx.get_server().get_all_worlds() {
             seat::cleanup_entities(world.get_entities())

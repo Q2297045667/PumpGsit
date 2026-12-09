@@ -56,13 +56,6 @@ fn server_smoke() {
     server.command("sit", "can't run this command");
     server.command("pumpgsit help", "Repeat the current command");
     server.command("gsit help", "Repeat the current command");
-    server.command(
-        "plugin unload PumpGsit",
-        "Plugin PumpGsit unloaded successfully",
-    );
-    fs::copy(input("PUMPGSIT_COMPONENT"), root.join("reload.wasm")).unwrap();
-    server.command("plugin load reload.wasm", "loaded successfully");
-    server.command("sit help", "Repeat the current command");
     server.command("pumpgsitreload", "plugin was successfully reloaded");
     for line in [
         "gsit toggle unknown-offline-name on",
@@ -124,6 +117,9 @@ fn server_smoke() {
     }
     server.command("glayback", "当前发送人不能执行此命令");
     console_prefs(&mut server, true, false);
+    server.unload("PumpGsit");
+    server.command("plugin list", "Plugins (0)");
+    server.command("sit help", "Unknown or incomplete command");
     server.stop();
     assert_eq!(fs::read_dir(data.parent().unwrap()).unwrap().count(), 1);
     assert_eq!(count(&db, PLAYER), 2);
@@ -191,7 +187,8 @@ fn pie_smoke() {
     );
     server.command(&format!("sit toggle {PLAYER} on"), "have enabled");
     resolve_pie(&mut server, &targeted, modified);
-    server.command("plugin unload PumpkinPIE", "unloaded successfully");
+    server.unload("PumpkinPIE");
+    server.command("pie expansions", "Unknown or incomplete command");
     server.command("sit help", "Repeat the current command");
     server.command(
         &format!("plugin load {PIE_FILENAME}"),
@@ -210,16 +207,20 @@ fn pie_smoke() {
     )
     .unwrap();
     let mut server = boot(root, "pie-first", false, false, Some("Loaded PumpkinPIE"));
-    for _ in 0..2 {
-        server.command("plugin load PumpGsit.wasm", "loaded successfully");
-        resolve_pie(&mut server, &targeted, modified);
-        server.command("plugin unload PumpGsit", "unloaded successfully");
-        server.command(
-            &format!("pie parse Offline={targeted}"),
-            &format!("Offline={targeted}"),
-        );
-    }
     server.command("plugin load PumpGsit.wasm", "loaded successfully");
+    resolve_pie(&mut server, &targeted, modified);
+    server.command("gsitreload", "successfully reloaded");
+    resolve_pie(&mut server, &targeted, modified);
+    server.unload("PumpGsit");
+    server.command(
+        &format!("pie parse Offline={targeted}"),
+        &format!("Offline={targeted}"),
+    );
+    server.command("plugin load PumpGsit.wasm", "loaded successfully");
+    resolve_pie(&mut server, &targeted, modified);
+    server.stop();
+    let mut server = boot(root, "restart-both", true, false, None);
+    server.wait("Loaded PumpkinPIE");
     resolve_pie(&mut server, &targeted, modified);
     server.stop();
 }

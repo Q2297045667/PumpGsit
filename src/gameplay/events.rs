@@ -22,6 +22,9 @@ fn posing(player: &Player) -> bool {
     seat::activity(player).is_some_and(Activity::is_pose)
 }
 
+// EntityDismount also has a blocking listener that can veto sneaking off a seat.
+const DISMOUNT_RESULT: u32 = u32::MAX;
+
 // The resource has no type query. Use each event type as its callback ID so registration
 // and dispatch share one list. A handler with a setter returns whether to cancel the event.
 macro_rules! listeners {
@@ -29,11 +32,23 @@ macro_rules! listeners {
         /// Registers each listener with its event type as the callback ID.
         pub(crate) fn register(ctx: &Context) {
             $(ctx.register_event(EventType::$kind as u32, EventType::$kind, EventPriority::Highest, true);)+
+            ctx.register_event(DISMOUNT_RESULT, EventType::EntityDismount, EventPriority::Highest, false);
+            ctx.register_event(EventType::VehicleExit as u32, EventType::VehicleExit, EventPriority::Highest, false);
         }
 
         /// Reads the event payload and writes back a cancellation when the handler requests one.
         pub(crate) async fn dispatch(id: u32, $server: &Server, event: &Event) {
             match id {
+                DISMOUNT_RESULT => {
+                    if let Ok(e) = event.get_entity_dismount() {
+                        seat::dismount_result(e.entity_id as u32, e.dismounted_id as u32, e.cancelled, false);
+                    }
+                }
+                id if id == EventType::VehicleExit as u32 => {
+                    if let Ok(e) = event.get_vehicle_exit() {
+                        seat::dismount_result(e.exited_id as u32, e.vehicle_id as u32, e.cancelled, true);
+                    }
+                }
                 $(id if id == EventType::$kind as u32 => {
                     let Ok($data) = event.$get() else {
                         warn(concat!("Could not read ", stringify!($kind), " event"));

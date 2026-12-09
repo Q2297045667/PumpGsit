@@ -22,7 +22,7 @@ fi
 # Rust links WASI imports in addition to Pumpkin's world. Keep those imports but
 # use the host's checked-in types for all Pumpkin interfaces and callbacks.
 rm "$work/deps/plugin.wit"
-cp -R wit "$work/deps/pumpkin"
+cp -R -- "${PUMPKIN_WIT_DIR:-wit}" "$work/deps/pumpkin"
 {
     echo 'package pumpgsit:build;'
     echo 'world host {'

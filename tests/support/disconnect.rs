@@ -348,6 +348,8 @@ fn disconnect_smoke() {
         ("ClickReturn", true, 0, [0.2, 0.525, 0.2]),
         ("LayReturn", false, 0, [0.2, 0.025, 0.2]),
         ("HighReturn", true, 1, [0.2, 1.0, 0.2]),
+        ("LayQuitOnExit", false, 0, [0.2, 0.0, 0.2]),
+        ("RideQuitOnExit", false, 0, [0.2, 0.0, 0.2]),
     ];
     let y: i32 = 300;
     let mut targets = Vec::new();
@@ -368,7 +370,7 @@ fn disconnect_smoke() {
                     base_z - 1,
                     x + 2,
                     y - 1,
-                    base_z + 9
+                    base_z + 12
                 ),
                 "filled",
             );
@@ -427,6 +429,17 @@ fn disconnect_smoke() {
         }
         player.until(|p| p.vehicle.is_some());
         player.sync();
+        if matches!(name, "LayQuitOnExit" | "RideQuitOnExit") {
+            if name == "LayQuitOnExit" {
+                player.command("lay");
+            } else {
+                // Keep the plugin's next tick from reconciling this dismount before logout.
+                server.command("tick freeze", "The game is frozen");
+                server.command(&format!("ride {name} dismount"), "stopped riding");
+            }
+            // Disconnect before a movement packet confirms the standing position.
+            player.until(|p| p.vehicle.is_none());
+        }
         targets.push((
             name,
             [
@@ -437,6 +450,9 @@ fn disconnect_smoke() {
         ));
         drop(player);
         server.wait(&format!("{name} left the game"));
+        if name == "RideQuitOnExit" {
+            server.command("tick unfreeze", "The game is running normally");
+        }
     }
     server.stop();
     let mut server = boot(root, "rejoin", true, false, None);

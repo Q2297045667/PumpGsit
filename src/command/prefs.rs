@@ -18,13 +18,13 @@ use crate::{
 pub(super) const HANDLER: u32 = 64;
 
 /// Registers a standalone command so that existing GSit arguments keep their Bukkit behavior.
-pub(super) fn register(ctx: &Context) {
+pub(super) async fn register(ctx: &Context) {
     let cmd = Command::new(&["gsitprefs".into()], "Show GSit interaction preferences");
     let target = CommandNode::argument("target", &ArgumentType::String(StringType::SingleWord));
     target.execute_with_handler_id(HANDLER);
     cmd.then(target);
     cmd.execute_with_handler_id(HANDLER);
-    ctx.register_command(cmd, "PumpGsit:prefs");
+    ctx.register_command(cmd, "PumpGsit:prefs".into()).await;
 }
 
 /// Shows a player's own settings or a read-only console lookup of a known name or UUID.

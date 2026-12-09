@@ -79,11 +79,11 @@ impl Server {
     }
 
     /// Polls for the expected log text while checking the process is still running.
-    fn wait_from(&mut self, offset: u64, needle: &str, seconds: u64) -> String {
+    fn wait_from(&mut self, offset: u64, expected: &[&str], seconds: u64) -> String {
         let until = Instant::now() + Duration::from_secs(seconds);
         loop {
             let output = self.since(offset);
-            if output.contains(needle) {
+            if expected.iter().any(|text| output.contains(text)) {
                 return output;
             }
             if Instant::now() >= until || self.child.as_mut().unwrap().try_wait().unwrap().is_some()
@@ -98,7 +98,10 @@ impl Server {
                     .rev()
                     .collect::<Vec<_>>()
                     .join("\n");
-                panic!("Missing {needle:?} in {}\n{tail}", self.log_path.display());
+                panic!(
+                    "Missing {expected:?} in {}\n{tail}",
+                    self.log_path.display()
+                );
             }
             thread::sleep(Duration::from_millis(50));
         }
@@ -106,11 +109,29 @@ impl Server {
 
     /// Waits for a join, disconnect or startup message.
     pub fn wait(&mut self, expected: &str) {
-        self.wait_from(0, expected, if self.is_paper { 150 } else { 45 });
+        self.wait_from(0, &[expected], if self.is_paper { 150 } else { 45 });
     }
 
     /// Sends one console line, then returns its newly logged feedback.
     pub fn command(&mut self, line: &str, expected: &str) -> String {
+        self.command_until(line, &[expected])
+    }
+
+    /// An unload may deactivate commands while the host retains their library until restart.
+    pub fn unload(&mut self, name: &str) {
+        self.command_until(
+            &format!("plugin unload {name}"),
+            &[
+                &format!("Plugin {name} unloaded successfully"),
+                &format!(
+                    "Failed to unload plugin {name}: Loader error: Commands of the plugin stay in the command tree, its library stays loaded until restart"
+                ),
+            ],
+        );
+    }
+
+    /// Waits for one of the command's terminal responses in new log output.
+    fn command_until(&mut self, line: &str, expected: &[&str]) -> String {
         let offset = fs::metadata(&self.log_path).unwrap().len();
         let stdin = self.child.as_mut().unwrap().stdin.as_mut().unwrap();
         writeln!(stdin, "{line}").unwrap();
@@ -194,7 +215,8 @@ pub fn boot(
     fs::write(
         root.join("pumpkin.toml"),
         format!(
-            r#"allow_nether = false
+            r#"seed = "1795796632975226004"
+allow_nether = false
 allow_end = false
 [networking.java]
 address = "127.0.0.1:{port}"

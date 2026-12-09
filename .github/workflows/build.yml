@@ -149,7 +149,18 @@ jobs:
           } >> "$GITHUB_ENV"
           echo "$RUNNER_TEMP/wasm-tools" >> "$GITHUB_PATH"
 
+      - name: Check out the target server's Wasm API
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Pumpkin-MC/Pumpkin
+          ref: 1089e808080d626082931e00d9e56958abad4791
+          path: pumpkin-api
+          sparse-checkout: crates/pumpkin-plugin-wit/v0.2
+          persist-credentials: false
+
       - name: Compile, check the ABI and package PumpGsit
+        env:
+          PUMPKIN_WIT_DIR: pumpkin-api/crates/pumpkin-plugin-wit/v0.2
         run: bash .github/scripts/build.sh
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
