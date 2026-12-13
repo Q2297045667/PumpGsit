@@ -1,8 +1,8 @@
 //! Java 26.4 packet encodings for the handful of packets the 0.2 host cannot serialize.
 
-use crate::bindings::pumpkin::plugin::{
+use pumpkin_plugin_api::{
+    JavaPlayer, Player,
     common::{BlockPos, Position},
-    player::{JavaPlayer, Player},
     uuid::Uuid,
 };
 

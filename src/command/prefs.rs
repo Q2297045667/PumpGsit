@@ -1,35 +1,54 @@
 //! Pumpkin's clickable overview of the three GSit interaction preferences.
+use pumpkin_plugin_api::{
+    Context, Player, Server,
+    command::{
+        Arg, ArgumentType, Command, CommandError, CommandNode, CommandSender, ConsumedArgs,
+        StringType,
+    },
+    command_wit::CommandSenderType,
+    commands::CommandHandler,
+    uuid,
+};
+
 use super::{can_toggle, target_id};
 use crate::{
-    bindings::{
-        CommandSender, ConsumedArgs, Context,
-        pumpkin::plugin::{
-            command::{Arg, ArgumentType, Command, CommandNode, CommandSenderType, StringType},
-            player::Player,
-            server::Server,
-            uuid,
-        },
-    },
     message, preferences,
     storage::{FEATURES, Preference},
 };
 
-// The legacy command trees use handler IDs 8 through 63.
-pub(super) const HANDLER: u32 = 64;
+struct Show;
+
+impl CommandHandler for Show {
+    async fn handle(
+        &self,
+        sender: CommandSender,
+        server: Server,
+        args: ConsumedArgs,
+    ) -> Result<i32, CommandError> {
+        let player = sender.as_player();
+        match show(&sender, player.as_ref(), &server, &args).await {
+            Ok(()) => Ok(1),
+            Err(key) => {
+                sender.send_error(message(player.as_ref(), key));
+                Ok(0)
+            }
+        }
+    }
+}
 
 /// Registers a standalone command so that existing GSit arguments keep their Bukkit behavior.
 pub(super) async fn register(ctx: &Context) {
-    let cmd = Command::new(&["gsitprefs".into()], "Show GSit interaction preferences");
-    let target = CommandNode::argument("target", &ArgumentType::String(StringType::SingleWord));
-    target.execute_with_handler_id(HANDLER);
-    cmd.then(target);
-    cmd.execute_with_handler_id(HANDLER);
+    let target = CommandNode::argument("target", &ArgumentType::String(StringType::SingleWord))
+        .execute(Show);
+    let cmd = Command::new(&["gsitprefs".into()], "Show GSit interaction preferences")
+        .then(target)
+        .execute(Show);
     ctx.register_command(cmd, "PumpGsit:prefs".into()).await;
 }
 
 /// Shows a player's own settings or a read-only console lookup of a known name or UUID.
 /// Click actions go through the same permissions and command events as typed commands.
-pub(super) async fn show(
+async fn show(
     sender: &CommandSender,
     player: Option<&Player>,
     server: &Server,
@@ -59,9 +78,9 @@ pub(super) async fn show(
         "db"
     })?;
 
-    let heading = message(player, "prefs-title");
+    let mut heading = message(player, "prefs-title");
     if player.is_none() {
-        heading.add_text(&format!(" ({})", uuid::to_string(id)));
+        heading = heading.add_text(&format!(" ({})", uuid::to_string(id)));
     }
     sender.send_message(heading);
     let may_run_commands =
@@ -73,15 +92,14 @@ pub(super) async fn show(
             Preference::PlayerSit => ("prefs-playersit", "/sit playertoggle"),
             Preference::Crawl => ("prefs-crawl", "/crawl toggle"),
         };
-        let line = message(player, label);
-        line.add_text("  ");
-        line.add_child(message(
+        let mut line = message(player, label).add_text("  ").add_child(message(
             player,
             if enabled { "prefs-on" } else { "prefs-off" },
         ));
         if may_run_commands && can_toggle(feature, sender).await {
-            line.click_run_command(&format!("{command} {}", if enabled { "off" } else { "on" }));
-            line.hover_show_text(message(player, "prefs-click"));
+            line = line
+                .click_run_command(&format!("{command} {}", if enabled { "off" } else { "on" }))
+                .hover_show_text(message(player, "prefs-click"));
         }
         sender.send_message(line);
     }

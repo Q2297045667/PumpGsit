@@ -1,7 +1,6 @@
 //! Optional PumpkinPIE expansion using its version-zero JSON IPC protocol.
 
 use crate::{
-    bindings::pumpkin::plugin::{ipc, uuid},
     gameplay::{
         crawl,
         seat::{self, Activity},
@@ -10,6 +9,7 @@ use crate::{
     state::State,
     storage::Preference,
 };
+use pumpkin_plugin_api::{ipc, uuid};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};

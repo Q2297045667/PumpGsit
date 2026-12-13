@@ -1,11 +1,11 @@
 //! Player preferences shared by gestures, commands and the optional placeholder expansion.
 use crate::{
-    bindings::pumpkin::plugin::{player::Player, uuid},
     config, data_dir,
     state::State,
     storage::{self, FEATURES, Preference},
     warn,
 };
+use pumpkin_plugin_api::{Player, uuid};
 use std::{collections::HashMap, sync::LazyLock};
 
 #[derive(Default)]

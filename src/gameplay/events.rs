@@ -3,18 +3,12 @@ use super::{
     cleanup, crawl, pose,
     seat::{self, Activity},
 };
-use crate::{
-    bindings::{
-        Context, Event,
-        pumpkin::plugin::{
-            common::GameMode,
-            damage_types::DamageType,
-            event::{EntityInteractionAction, EventPriority, EventType, InteractAction},
-            player::Player,
-            server::Server,
-        },
-    },
-    config, hint, message, preferences, warn,
+use crate::{config, hint, message, preferences, warn};
+use pumpkin_plugin_api::{
+    Context, DamageType, EventHandler, EventPriority, EventRef, Player, Server,
+    common::GameMode,
+    events,
+    events_wit::{EntityInteractionAction, InteractAction},
 };
 
 /// Checks whether this player's active seat currently renders a PumpGsit pose.
@@ -22,66 +16,71 @@ fn posing(player: &Player) -> bool {
     seat::activity(player).is_some_and(Activity::is_pose)
 }
 
-// EntityDismount also has a blocking listener that can veto sneaking off a seat.
-const DISMOUNT_RESULT: u32 = u32::MAX;
+struct Gameplay;
 
-// The resource has no type query. Use each event type as its callback ID so registration
-// and dispatch share one list. A handler with a setter returns whether to cancel the event.
+// Observe both final outcomes separately from the blocking dismount veto.
+struct DismountResult;
+
+impl EventHandler<events::EntityDismountEvent> for DismountResult {
+    async fn handle(&self, _: Server, event: EventRef<'_, events::EntityDismountEvent>) {
+        if let Ok(e) = event.get() {
+            seat::dismount_result(
+                e.entity_id as u32,
+                e.dismounted_id as u32,
+                e.cancelled,
+                false,
+            );
+        }
+    }
+}
+
+impl EventHandler<events::VehicleExitEvent> for DismountResult {
+    async fn handle(&self, _: Server, event: EventRef<'_, events::VehicleExitEvent>) {
+        if let Ok(e) = event.get() {
+            seat::dismount_result(e.exited_id as u32, e.vehicle_id as u32, e.cancelled, true);
+        }
+    }
+}
+
 macro_rules! listeners {
-    ($server:ident; $($kind:ident => $get:ident $(, $set:ident($value:expr))? : |$data:ident| $body:block)+) => {
-        /// Registers each listener with its event type as the callback ID.
+    ($($mode:ident $kind:ident: |$server:tt, $data:ident| $body:block)+) => {
         pub(crate) fn register(ctx: &Context) {
-            $(ctx.register_event(EventType::$kind as u32, EventType::$kind, EventPriority::Highest, true);)+
-            ctx.register_event(DISMOUNT_RESULT, EventType::EntityDismount, EventPriority::Highest, false);
-            ctx.register_event(EventType::VehicleExit as u32, EventType::VehicleExit, EventPriority::Highest, false);
+            $(ctx.register_event_handler::<events::$kind, _>(Gameplay, EventPriority::Highest, true);)+
+            ctx.register_event_handler::<events::EntityDismountEvent, _>(DismountResult, EventPriority::Highest, false);
+            ctx.register_event_handler::<events::VehicleExitEvent, _>(DismountResult, EventPriority::Highest, false);
         }
 
-        /// Reads the event payload and writes back a cancellation when the handler requests one.
-        pub(crate) async fn dispatch(id: u32, $server: &Server, event: &Event) {
-            match id {
-                DISMOUNT_RESULT => {
-                    if let Ok(e) = event.get_entity_dismount() {
-                        seat::dismount_result(e.entity_id as u32, e.dismounted_id as u32, e.cancelled, false);
-                    }
-                }
-                id if id == EventType::VehicleExit as u32 => {
-                    if let Ok(e) = event.get_vehicle_exit() {
-                        seat::dismount_result(e.exited_id as u32, e.vehicle_id as u32, e.cancelled, true);
-                    }
-                }
-                $(id if id == EventType::$kind as u32 => {
-                    let Ok($data) = event.$get() else {
-                        warn(concat!("Could not read ", stringify!($kind), " event"));
-                        return;
-                    };
-                    listeners!(@handle event, $data $(, $set($value))?, $body);
-                })+
-                _ => {}
+        $(impl EventHandler<events::$kind> for Gameplay {
+            async fn handle(&self, $server: Server, event: EventRef<'_, events::$kind>) {
+                let Ok($data) = event.get() else {
+                    warn(concat!("Could not read ", stringify!($kind)));
+                    return;
+                };
+                listeners!(@handle $mode, $kind, event, $data, $body);
             }
-        }
+        })+
     };
-    (@handle $event:ident, $data:ident, $body:block) => {
+    (@handle on, $kind:ident, $event:ident, $data:ident, $body:block) => {
         $body
     };
-    (@handle $event:ident, $data:ident, $set:ident($value:expr), $body:block) => {
+    (@handle cancel_if, $kind:ident, $event:ident, $data:ident, $body:block) => {
         if !$data.cancelled && $body {
             let mut $data = $data;
             $data.cancelled = true;
-            if $event.$set($value).is_err() {
-                warn(concat!("Could not cancel event via ", stringify!($set)));
+            if $event.set($data).is_err() {
+                warn(concat!("Could not cancel ", stringify!($kind)));
             }
         }
     };
 }
 
 listeners! {
-    server;
-    PlayerInteract => get_player_interact, set_player_interact(e): |e| {
+    cancel_if PlayerInteractEvent: |server, e| {
         if posing(&e.player) && !config().pose.interact {
             true
         } else if matches!(e.action, InteractAction::RightClickBlock)
             && let Some(pos) = e.clicked_pos
-            && seat::start(&e.player, server, Activity::Sit, Some(pos)).await.is_ok()
+            && seat::start(&e.player, &server, Activity::Sit, Some(pos)).await.is_ok()
         {
             hint(&e.player, "action-sit-info");
             true
@@ -89,14 +88,14 @@ listeners! {
             false
         }
     }
-    PlayerInteractEntity => get_player_interact_entity, set_player_interact_entity(e): |e| {
+    cancel_if PlayerInteractEntityEvent: |server, e| {
         if posing(&e.player)
             && (!matches!(e.action, EntityInteractionAction::Attack) || !config().pose.interact)
         {
             true
         } else if !e.sneaking
             && matches!(e.action, EntityInteractionAction::InteractAt)
-            && seat::stack(&e.player, e.entity_id as u32, server).await
+            && seat::stack(&e.player, e.entity_id as u32, &server).await
         {
             hint(&e.player, "action-playersit-info");
             true
@@ -104,49 +103,49 @@ listeners! {
             false
         }
     }
-    PlayerToggleSneak => get_player_toggle_sneak: |e| {
+    on PlayerToggleSneakEvent: |server, e| {
         // Reconcile the ride after Pumpkin processes accepted sneak input and dismounts.
         if !e.cancelled && e.is_sneaking && seat::activity(&e.player).is_none() {
             if config().player_sit.sneak_ejects
                 && !e.player.is_flying()
                 && e.player.as_entity().get_vehicle().is_none()
             {
-                seat::eject(&e.player, server).await;
+                seat::eject(&e.player, &server).await;
             }
             crawl::sneak(&e.player).await;
         }
     }
-    EntityToggleSwim => get_entity_toggle_swim, set_entity_toggle_swim(e): |e| {
+    cancel_if EntityToggleSwimEvent: |_, e| {
         !e.is_swimming && crawl::prevent_swim_stop(e.entity_id)
     }
-    EntityDismount => get_entity_dismount, set_entity_dismount(e): |e| {
+    cancel_if EntityDismountEvent: |_, e| {
         seat::veto_dismount(e.entity_id as u32, e.dismounted_id as u32)
     }
-    PlayerMove => get_player_move: |e| {
+    on PlayerMoveEvent: |_, e| {
         if !e.cancelled {
             seat::accepted_move(&e.player);
             crawl::moved(&e.player, e.to_position).await;
         }
     }
-    PlayerLeave => get_player_leave: |e| {
+    on PlayerLeaveEvent: |server, e| {
         preferences::forget(e.player.get_id());
         crawl::cleanup(&e.player).await;
-        seat::disconnect(&e.player, server).await;
+        seat::disconnect(&e.player, &server).await;
     }
-    PlayerDeath => get_player_death: |e| {
+    on PlayerDeathEvent: |server, e| {
         if !e.cancelled {
-            cleanup(&e.player, server).await;
+            cleanup(&e.player, &server).await;
         }
     }
-    PlayerTeleport => get_player_teleport, set_player_teleport(e): |e| {
-        if seat::before_teleport(&e.player, server).await {
-            cleanup(&e.player, server).await;
+    cancel_if PlayerTeleportEvent: |server, e| {
+        if seat::before_teleport(&e.player, &server).await {
+            cleanup(&e.player, &server).await;
             false
         } else {
             true
         }
     }
-    EntitiesLoad => get_entities_load: |e| {
+    on EntitiesLoadEvent: |server, e| {
         if !e.cancelled && e.entity_count > 0 {
             for world in server.get_all_worlds() {
                 if let Some(chunk) = world.get_chunk(e.chunk_x, e.chunk_z) {
@@ -155,27 +154,27 @@ listeners! {
             }
         }
     }
-    PlayerChangeWorld => get_player_change_world: |e| {
+    on PlayerChangeWorldEvent: |server, e| {
         if !e.cancelled {
-            cleanup(&e.player, server).await;
+            cleanup(&e.player, &server).await;
         }
     }
-    PlayerGamemodeChange => get_player_gamemode_change: |e| {
+    on PlayerGamemodeChangeEvent: |server, e| {
         if !e.cancelled && matches!(e.new_gamemode, GameMode::Spectator) {
-            cleanup(&e.player, server).await;
+            cleanup(&e.player, &server).await;
         }
     }
-    PlayerToggleFlight => get_player_toggle_flight: |e| {
+    on PlayerToggleFlightEvent: |_, e| {
         if !e.cancelled && e.is_flying {
             crawl::cleanup(&e.player).await;
         }
     }
-    PlayerAnimation => get_player_animation: |e| {
+    on PlayerAnimationEvent: |server, e| {
         if !e.cancelled && posing(&e.player) && e.animation_type.starts_with("ArmSwing") {
-            pose::swing(&e.player, e.animation_type == "ArmSwingOff", server);
+            pose::swing(&e.player, e.animation_type == "ArmSwingOff", &server);
         }
     }
-    EntityDamage => get_entity_damage, set_entity_damage(e): |e| {
+    cancel_if EntityDamageEvent: |server, e| {
         let rider = seat::rider(e.entity_id as u32);
         if let Some((Activity::PlayerSit, _)) = rider {
             matches!(e.damage_type, DamageType::Fall)
@@ -183,7 +182,7 @@ listeners! {
             if let Some((activity, uuid)) = rider
                 && activity.is_pose()
             {
-                pose::hurt(uuid, server).await;
+                pose::hurt(uuid, &server).await;
             }
             if config().get_up_damage
                 && e.damage > 0.0
@@ -193,30 +192,30 @@ listeners! {
                 && let Some(player) = server.get_player_by_uuid(uuid)
             {
                 crawl::stop(&player).await;
-                seat::stop(&player, server, true).await;
+                seat::stop(&player, &server, true).await;
             }
             false
         }
     }
-    EntityDamageByEntity => get_entity_damage_by_entity, set_entity_damage_by_entity(e): |e| {
+    cancel_if EntityDamageByEntityEvent: |_, e| {
         !config().pose.interact && seat::activity_by_id(e.damager_id as u32).is_some_and(Activity::is_pose)
     }
-    ProjectileLaunch => get_projectile_launch, set_projectile_launch(e): |e| {
+    cancel_if ProjectileLaunchEvent: |_, e| {
         !config().pose.interact
             && e.shooter_id
                 .and_then(|id| seat::activity_by_id(id as u32))
                 .is_some_and(Activity::is_pose)
     }
-    InventoryClick => get_inventory_click, set_inventory_click(e): |e| {
+    cancel_if InventoryClickEvent: |_, e| {
         posing(&e.player) && matches!(e.player.get_gamemode(), GameMode::Creative)
     }
-    InventoryCreative => get_inventory_creative, set_inventory_creative(e): |e| {
+    cancel_if InventoryCreativeEvent: |_, e| {
         posing(&e.player)
     }
-    PlayerDropItem => get_player_drop_item, set_player_drop_item(e): |e| {
+    cancel_if PlayerDropItemEvent: |_, e| {
         posing(&e.player) && matches!(e.player.get_gamemode(), GameMode::Creative)
     }
-    PlayerCommandPreprocess => get_player_command_preprocess, set_player_command_preprocess(e): |e| {
+    cancel_if PlayerCommandPreprocessEvent: |_, e| {
         blocked(&e.player, &e.command).await
     }
 }

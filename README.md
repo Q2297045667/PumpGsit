@@ -45,4 +45,4 @@ PumpGsit 把 GSit 3.8.0 的坐姿和爬行带到了 Pumpkin。
 | 构建、测试或查看部署限制 | [构建与验证](doc/构建与验证.md) |
 | 查看游戏画面与姿势实现 | [Java 客户端实测](doc/客户端验证.md) · [姿势实现](doc/姿势.md) |
 
-原版作者为 Gecolay。PumpGsit 源码采用 GPL-3.0-only，随附的 Pumpkin WIT 保留各自的许可证。[原版 GSit 3.8.0 源码](https://github.com/gecolay/GSit/tree/04b792026acf95b63f198691d85218a1023e2f92) · [插件许可证](LICENSE) · [WIT 与许可证](wit/)
+原版作者为 Gecolay。PumpGsit 源码采用 GPL-3.0-only，使用官方 Rust SDK `pumpkin-plugin-api` 提供的绑定。[原版 GSit 3.8.0 源码](https://github.com/gecolay/GSit/tree/04b792026acf95b63f198691d85218a1023e2f92) · [插件许可证](LICENSE) · [Pumpkin SDK 与许可证](https://crates.io/crates/pumpkin-plugin-api/0.3.0+26.4-26.70)

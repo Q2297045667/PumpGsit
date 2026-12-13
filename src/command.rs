@@ -1,17 +1,19 @@
 //! Brigadier command trees, Bukkit permission mappings, and player preference writes.
 mod prefs;
 
-use crate::{
-    bindings::{
-        CommandError, CommandSender, ConsumedArgs, Context,
-        pumpkin::plugin::{
-            command::{Arg, ArgumentType, Command, CommandNode, CommandSenderType, StringType},
-            permission::{Permission, PermissionChild, PermissionDefault, PermissionLevel},
-            player::Player,
-            server::Server,
-            uuid,
-        },
+use pumpkin_plugin_api::{
+    Context, Player, Server,
+    command::{
+        Arg, ArgumentType, Command, CommandError, CommandNode, CommandSender, ConsumedArgs,
+        StringType,
     },
+    command_wit::CommandSenderType,
+    commands::CommandHandler,
+    permission::{Permission, PermissionChild, PermissionDefault, PermissionLevel},
+    uuid,
+};
+
+use crate::{
     config,
     gameplay::{
         crawl,
@@ -22,20 +24,25 @@ use crate::{
     storage::Preference,
 };
 
-const SIT: u32 = 1;
-const CRAWL: u32 = 6;
-const RELOAD: u32 = 7;
-// Each executable node carries the command and the literal words Brigadier consumes.
-const PREFIXES: [(&str, &str); 8] = [
-    ("", ""),
-    ("toggle", ""),
-    ("toggle", "on"),
-    ("toggle", "off"),
-    ("playertoggle", ""),
-    ("playertoggle", "on"),
-    ("playertoggle", "off"),
-    ("help", ""),
-];
+#[derive(Clone, Copy, PartialEq)]
+enum Action {
+    Sit,
+    Lay,
+    LegsUp,
+    BellyFlop,
+    Spin,
+    Crawl,
+    Reload,
+}
+
+// Brigadier consumes literals before invoking the handler. Keep them for Bukkit parsing.
+#[derive(Clone, Copy)]
+struct Route {
+    action: Action,
+    subcommand: &'static str,
+    mode: &'static str,
+}
+
 const GROUPS: &[(&str, &[&str])] = &[
     ("sit.*", &["sit", "sitclick", "sittoggle"]),
     ("playersit.*", &["playersit", "playersittoggle"]),
@@ -85,35 +92,31 @@ fn permission(ctx: &Context, key: &str, operator: bool, children: &[&str]) -> Re
 }
 
 /// Keeps the remaining Bukkit words intact, including unrecognized or extra arguments.
-fn tail(id: u32) -> CommandNode {
-    let node = CommandNode::argument("args", &ArgumentType::String(StringType::Greedy));
-    node.execute_with_handler_id(id);
-    node
+fn tail(route: Route) -> CommandNode {
+    CommandNode::argument("args", &ArgumentType::String(StringType::Greedy)).execute(route)
 }
 
 /// Builds a native Brigadier literal that accepts and forwards any remaining text.
-fn literal(word: &str, id: u32) -> CommandNode {
-    let node = CommandNode::literal(word);
-    node.execute_with_handler_id(id);
-    node.then(tail(id));
-    node
+fn literal(word: &str, route: Route) -> CommandNode {
+    CommandNode::literal(word).execute(route).then(tail(route))
 }
 
 /// Publishes native on/off completions in both the player and console argument positions.
-fn toggle_branch(base: u32, slot: usize) -> CommandNode {
-    let id = base + slot as u32;
-    let node = CommandNode::literal(PREFIXES[slot].0);
-    node.execute_with_handler_id(id);
-    let target = CommandNode::argument("target", &ArgumentType::String(StringType::SingleWord));
-    target.execute_with_handler_id(id);
-    for (offset, mode) in [(1, "on"), (2, "off")] {
-        node.then(literal(mode, id + offset));
-        target.then(literal(mode, id + offset));
+fn toggle_branch(action: Action, subcommand: &'static str) -> CommandNode {
+    let route = Route {
+        action,
+        subcommand,
+        mode: "",
+    };
+    let mut node = CommandNode::literal(subcommand).execute(route);
+    let mut target = CommandNode::argument("target", &ArgumentType::String(StringType::SingleWord))
+        .execute(route);
+    for mode in ["on", "off"] {
+        let toggle = Route { mode, ..route };
+        node = node.then(literal(mode, toggle));
+        target = target.then(literal(mode, toggle));
     }
-    target.then(tail(id));
-    node.then(target);
-    node.then(tail(id));
-    node
+    node.then(target.then(tail(route))).then(tail(route))
 }
 
 /// Registers seven command trees, including their original GSit aliases and permission groups.
@@ -130,56 +133,84 @@ pub async fn register(ctx: &Context) -> Result<(), String> {
     permission(ctx, "command", false, &[])?;
     permission(ctx, "prefs", false, &[])?;
     prefs::register(ctx).await;
-    let commands: &[(&[&str], &str, &str)] = &[
+    let commands = [
         (
-            &["pumpgsit", "gsit", "sit"],
+            Action::Sit,
+            &["pumpgsit", "gsit", "sit"][..],
             "Sit down or set sitting preferences",
             "command",
         ),
-        (&["glay", "lay", "glayback", "layback"], "Lie down", "lay"),
-        (&["glegsup", "legsup"], "Rest with legs up", "legsup"),
-        (&["gbellyflop", "bellyflop"], "Lie face down", "bellyflop"),
-        (&["gspin", "spin"], "Spin in place", "spin"),
         (
+            Action::Lay,
+            &["glay", "lay", "glayback", "layback"],
+            "Lie down",
+            "lay",
+        ),
+        (
+            Action::LegsUp,
+            &["glegsup", "legsup"],
+            "Rest with legs up",
+            "legsup",
+        ),
+        (
+            Action::BellyFlop,
+            &["gbellyflop", "bellyflop"],
+            "Lie face down",
+            "bellyflop",
+        ),
+        (Action::Spin, &["gspin", "spin"], "Spin in place", "spin"),
+        (
+            Action::Crawl,
             &["gcrawl", "crawl"],
             "Crawl or set crawling preferences",
             "command",
         ),
         (
+            Action::Reload,
             &["pumpgsitreload", "gsitreload", "gsitrl"],
             "Reload PumpGsit settings",
             "reload",
         ),
     ];
-    for (i, (names, description, perm)) in commands.iter().enumerate() {
-        let cmd = Command::new(
+    for (action, names, description, perm) in commands {
+        let root = Route {
+            action,
+            subcommand: "",
+            mode: "",
+        };
+        let mut cmd = Command::new(
             &names.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
             description,
-        );
-        let id = i as u32 + 1;
-        let base = id * PREFIXES.len() as u32;
-        cmd.execute_with_handler_id(base);
-        if id == SIT {
-            cmd.then(literal("help", base + 7));
-            cmd.then(toggle_branch(base, 1));
+        )
+        .execute(root);
+        if action == Action::Sit {
+            let help = Route {
+                subcommand: "help",
+                ..root
+            };
+            cmd = cmd
+                .then(literal("help", help))
+                .then(toggle_branch(action, "toggle"));
             if config().player_sit.allow_sit {
-                cmd.then(toggle_branch(base, 4));
+                cmd = cmd.then(toggle_branch(action, "playertoggle"));
             }
-        } else if id == CRAWL && (config().crawl.corridor_crawl || config().crawl.double_sneak) {
-            cmd.then(toggle_branch(base, 1));
+        } else if action == Action::Crawl
+            && (config().crawl.corridor_crawl || config().crawl.double_sneak)
+        {
+            cmd = cmd.then(toggle_branch(action, "toggle"));
         }
-        cmd.then(tail(base));
-        ctx.register_command(cmd, format!("PumpGsit:{perm}")).await;
+        ctx.register_command(cmd.then(tail(root)), format!("PumpGsit:{perm}"))
+            .await;
     }
     Ok(())
 }
 
 /// Matches a preference subcommand with its Bukkit command's case rules.
-fn preference(id: u32, word: &str) -> Option<Preference> {
-    match id {
-        SIT if word == "toggle" => Some(Preference::Sit),
-        SIT if word == "playertoggle" => Some(Preference::PlayerSit),
-        CRAWL if word.eq_ignore_ascii_case("toggle") => Some(Preference::Crawl),
+fn preference(action: Action, word: &str) -> Option<Preference> {
+    match action {
+        Action::Sit if word == "toggle" => Some(Preference::Sit),
+        Action::Sit if word == "playertoggle" => Some(Preference::PlayerSit),
+        Action::Crawl if word.eq_ignore_ascii_case("toggle") => Some(Preference::Crawl),
         _ => None,
     }
 }
@@ -262,18 +293,18 @@ fn preferences(
 }
 
 /// Toggles a player posture after checking permission, current activity, world and server acceptance.
-async fn posture(id: u32, player: &Player, server: &Server) -> Result<(), &'static str> {
-    let (activity, perm, pose) = match id {
-        SIT => (Activity::Sit, "PumpGsit:sit", None),
-        2 => (Activity::Lay, "PumpGsit:lay", Some(Pose::Lay)),
-        3 => (Activity::LegsUp, "PumpGsit:legsup", Some(Pose::LegsUp)),
-        4 => (
+async fn posture(action: Action, player: &Player, server: &Server) -> Result<(), &'static str> {
+    let (activity, perm, pose) = match action {
+        Action::Sit => (Activity::Sit, "PumpGsit:sit", None),
+        Action::Lay => (Activity::Lay, "PumpGsit:lay", Some(Pose::Lay)),
+        Action::LegsUp => (Activity::LegsUp, "PumpGsit:legsup", Some(Pose::LegsUp)),
+        Action::BellyFlop => (
             Activity::BellyFlop,
             "PumpGsit:bellyflop",
             Some(Pose::BellyFlop),
         ),
-        5 => (Activity::Spin, "PumpGsit:spin", Some(Pose::Spin)),
-        CRAWL => {
+        Action::Spin => (Activity::Spin, "PumpGsit:spin", Some(Pose::Spin)),
+        Action::Crawl => {
             if !player.has_permission("PumpGsit:crawl".into()).await {
                 return Err("command-permission-error");
             }
@@ -290,7 +321,7 @@ async fn posture(id: u32, player: &Player, server: &Server) -> Result<(), &'stat
             hint(player, "action-crawl-info");
             return Ok(());
         }
-        _ => return Err("state"),
+        Action::Reload => return Err("state"),
     };
     if !player.has_permission(perm.into()).await {
         return Err("command-permission-error");
@@ -336,17 +367,17 @@ async fn posture(id: u32, player: &Player, server: &Server) -> Result<(), &'stat
 
 /// Handles preference arguments before falling back to the original command's posture checks.
 async fn execute<'a>(
-    id: u32,
+    action: Action,
     sender: &CommandSender,
     player: Option<&Player>,
     server: &Server,
     mut words: impl Iterator<Item = &'a str>,
 ) -> Result<Option<&'static str>, &'static str> {
     let first = words.next();
-    if id == SIT && first == Some("help") {
+    if action == Action::Sit && first == Some("help") {
         return Ok(Some("help"));
     }
-    if id == RELOAD {
+    if action == Action::Reload {
         if !matches!(
             sender.get_command_sender_type(),
             CommandSenderType::Rcon | CommandSenderType::Console | CommandSenderType::Player(_)
@@ -364,7 +395,7 @@ async fn execute<'a>(
                 "bad_config"
             });
     }
-    if let Some(pref) = first.and_then(|word| preference(id, word))
+    if let Some(pref) = first.and_then(|word| preference(action, word))
         && can_toggle(pref, sender).await
     {
         if let Some(player) = player {
@@ -375,54 +406,37 @@ async fn execute<'a>(
             return preferences(pref, target, words.next()).map(Some);
         }
     }
-    posture(id, player.ok_or("command-sender-error")?, server).await?;
+    posture(action, player.ok_or("command-sender-error")?, server).await?;
     Ok(None)
 }
 
-/// Executes one registered handler and renders all responses in the sender's language.
-pub async fn run(
-    id: u32,
-    sender: CommandSender,
-    server: Server,
-    args: ConsumedArgs,
-) -> Result<i32, CommandError> {
-    let player = sender.as_player();
-    if id == prefs::HANDLER {
-        return match prefs::show(&sender, player.as_ref(), &server, &args).await {
-            Ok(()) => Ok(1),
+impl CommandHandler for Route {
+    async fn handle(
+        &self,
+        sender: CommandSender,
+        server: Server,
+        args: ConsumedArgs,
+    ) -> Result<i32, CommandError> {
+        let player = sender.as_player();
+        let (Arg::Simple(target), Arg::Simple(args)) =
+            (args.get_value("target"), args.get_value("args"))
+        else {
+            return Ok(0);
+        };
+        let words = [self.subcommand, target.as_str(), self.mode]
+            .into_iter()
+            .filter(|word| !word.is_empty())
+            .chain(args.split_ascii_whitespace());
+        match execute(self.action, &sender, player.as_ref(), &server, words).await {
+            Ok(Some(key)) => {
+                sender.send_message(message(player.as_ref(), key));
+                Ok(1)
+            }
+            Ok(None) => Ok(1),
             Err(key) => {
                 sender.send_error(message(player.as_ref(), key));
                 Ok(0)
             }
-        };
-    }
-    let (Arg::Simple(target), Arg::Simple(args)) =
-        (args.get_value("target"), args.get_value("args"))
-    else {
-        return Ok(0);
-    };
-    let (command, mode) = PREFIXES[id as usize % PREFIXES.len()];
-    let words = [command, target.as_str(), mode]
-        .into_iter()
-        .filter(|word| !word.is_empty())
-        .chain(args.split_ascii_whitespace());
-    let reply = execute(
-        id / PREFIXES.len() as u32,
-        &sender,
-        player.as_ref(),
-        &server,
-        words,
-    )
-    .await;
-    match reply {
-        Ok(Some(key)) => {
-            sender.send_message(message(player.as_ref(), key));
-            Ok(1)
-        }
-        Ok(None) => Ok(1),
-        Err(key) => {
-            sender.send_error(message(player.as_ref(), key));
-            Ok(0)
         }
     }
 }

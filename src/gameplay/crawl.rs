@@ -1,14 +1,13 @@
 //! The ground crawl uses Pumpkin's swimming flag for the server hitbox and
 //! private, invisible shulkers to make the Java client predict the same pose.
-use crate::bindings::pumpkin::plugin::{
-    common::{BlockPos, GameMode, Position},
-    java_packets::{CRemoveEntities, CSetEntityMetadata, CSpawnEntity, ClientboundPacket},
-    player::{JavaMinecraftVersion, JavaPlayer, Player},
-    uuid::Uuid,
-    world::World,
-};
 use crate::state::State;
 use crate::{preferences, storage::Preference};
+use pumpkin_plugin_api::{
+    JavaMinecraftVersion, JavaPlayer, Player, World,
+    common::{BlockPos, GameMode, Position},
+    java_packets::{CRemoveEntities, CSetEntityMetadata, CSpawnEntity, ClientboundPacket},
+    uuid::Uuid,
+};
 use std::{collections::HashMap, sync::LazyLock, time::Instant};
 
 // Session-local client entity IDs are separate from Pumpkin's positive world entity IDs.

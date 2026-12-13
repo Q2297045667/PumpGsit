@@ -1,6 +1,6 @@
 //! Editable GSit language files and Pumpkin's namespaced translation and text APIs.
-use crate::bindings::pumpkin::plugin::{common::Locale, i18n, text::TextComponent};
 use crate::state::State;
+use pumpkin_plugin_api::{TextComponent, common::Locale, i18n};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;

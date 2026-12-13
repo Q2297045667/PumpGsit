@@ -1,11 +1,4 @@
-//! PumpGsit guest for Pumpkin's asynchronous component ABI.
-#[allow(clippy::too_many_arguments)] // Function signatures are fixed by the host's WIT.
-mod bindings {
-    wit_bindgen::generate!({
-        world: "plugin",
-        path: "wit",
-    });
-}
+//! Seats, poses and crawling for the Pumpkin Wasm 0.2 SDK.
 mod command;
 mod config;
 mod gameplay;
@@ -15,20 +8,13 @@ mod preferences;
 mod state;
 mod storage;
 
-use bindings::pumpkin::plugin::{
-    gametest::{self, BlockPermutation, Test},
-    logging::{self, Level},
-    player::Player,
-    scheduler,
-    server::Server,
-    text::TextComponent,
-};
-use bindings::{
-    ChunkBuffer, CommandError, CommandSender, CommandSuggestions, ConsumedArgs, Context, Entity,
-    Event, GenerationPhase, Guest, SuggestionRequest, exports,
-};
 use gameplay::{events, pose, seat};
 use integrations::pumpkin_pie;
+use pumpkin_plugin_api::{
+    Context, IpcMessage, Player, Plugin, PluginId, PluginMetadata, Server, TextComponent,
+    host::logging::{self, Level},
+    permissions, scheduler,
+};
 use state::State;
 use std::{path::PathBuf, sync::Arc};
 
@@ -89,11 +75,23 @@ async fn reload(server: &Server) -> Result<(), String> {
     SETTINGS.set(Some(Arc::new(config)));
     Ok(())
 }
+
+/// Reconciles server-initiated dismounts and refreshes viewers of active poses.
+async fn tick(server: Server) {
+    seat::reconcile(&server).await;
+    pose::tick(&server).await;
+    pumpkin_pie::refresh().await;
+}
+
 struct PumpGsit;
-impl exports::pumpkin::plugin::metadata::Guest for PumpGsit {
-    /// Supplies a pure metadata snapshot for the host's loader and permission prompt.
-    fn get_metadata() -> exports::pumpkin::plugin::metadata::PluginMetadata {
-        exports::pumpkin::plugin::metadata::PluginMetadata {
+
+impl Plugin for PumpGsit {
+    fn new() -> Self {
+        Self
+    }
+
+    fn metadata(&self) -> PluginMetadata {
+        PluginMetadata {
             name: env!("CARGO_PKG_NAME").into(),
             version: option_env!("PUMPKIN_PLUGIN_VERSION")
                 .unwrap_or(env!("CARGO_PKG_VERSION"))
@@ -102,19 +100,16 @@ impl exports::pumpkin::plugin::metadata::Guest for PumpGsit {
             description: env!("CARGO_PKG_DESCRIPTION").into(),
             dependencies: vec![],
             permissions: vec![
-                "fs.read.data".into(),
-                "fs.write.data".into(),
-                "network.tcp.connect".into(),
-                "network.dns".into(),
+                permissions::FS_READ_DATA.into(),
+                permissions::FS_WRITE_DATA.into(),
+                permissions::NETWORK_TCP_CONNECT.into(),
+                permissions::NETWORK_DNS.into(),
             ],
         }
     }
-}
-impl Guest for PumpGsit {
-    /// Global installation is deferred until WASI resources are available.
-    fn init_plugin() {}
+
     /// Opens settings and storage, then publishes commands, translations and listeners.
-    async fn on_load(ctx: Context) -> Result<(), String> {
+    async fn on_load(&self, ctx: Context) -> pumpkin_plugin_api::Result<()> {
         let dir = PathBuf::from(ctx.get_data_folder());
         let cfg = config::read(&dir)?;
         storage::initialize(&cfg.database, &dir)?;
@@ -127,11 +122,12 @@ impl Guest for PumpGsit {
         for world in ctx.get_server().get_all_worlds() {
             seat::cleanup_entities(world.get_entities())
         }
-        TASK.set(Some(scheduler::schedule_repeating_task(1, 1, 1)));
+        TASK.set(Some(scheduler::schedule_repeating_task(1, 1, tick)));
         Ok(())
     }
+
     /// Cancels the tick task and removes owned entities before the component disappears.
-    async fn on_unload(ctx: Context) -> Result<(), String> {
+    async fn on_unload(&self, ctx: Context) -> pumpkin_plugin_api::Result<()> {
         if let Some(task) = TASK.take() {
             scheduler::cancel_task(task)
         }
@@ -139,74 +135,14 @@ impl Guest for PumpGsit {
         HOST.take();
         Ok(())
     }
-    /// Reconciles server-initiated dismounts and refreshes viewers of active poses.
-    async fn handle_task(_: u32, server: Server) {
-        seat::reconcile(&server).await;
-        pose::tick(&server).await;
-        pumpkin_pie::refresh().await;
-    }
-    /// Dispatches a borrowed event resource for the duration of the callback.
-    async fn handle_event(id: u32, server: Server, event: &Event) {
-        events::dispatch(id, &server, event).await;
-    }
-    /// Routes Brigadier's selected command node to the corresponding PumpGsit operation.
-    async fn handle_command(
-        id: u32,
-        sender: CommandSender,
-        server: Server,
-        args: ConsumedArgs,
-    ) -> Result<i32, CommandError> {
-        command::run(id, sender, server, args).await
-    }
-    /// Native Brigadier literals supply completions without invoking the guest on simulation threads.
-    async fn handle_command_suggestion(
-        _: u32,
-        _: CommandSender,
-        _: Server,
-        request: SuggestionRequest,
-    ) -> CommandSuggestions {
-        CommandSuggestions {
-            start: request.cursor,
-            length: 0,
-            values: vec![],
-        }
-    }
-    /// Resolves PumpkinPIE placeholders from the current pose or the player's saved preferences.
-    async fn handle_ipc_message(sender: String, msg: Vec<u8>) -> Result<Vec<u8>, String> {
+
+    async fn handle_ipc_message(
+        &self,
+        sender: PluginId,
+        msg: IpcMessage,
+    ) -> pumpkin_plugin_api::Result<IpcMessage> {
         pumpkin_pie::handle(sender, msg)
     }
-    /// No custom AI goals are registered.
-    async fn handle_ai_goal_can_start(_: u32, _: Server, _: Entity) -> bool {
-        false
-    }
-    /// No custom AI goal can remain active.
-    async fn handle_ai_goal_should_continue(_: u32, _: Server, _: Entity) -> bool {
-        false
-    }
-    /// Receives the unused goal start callback required by the ABI.
-    async fn handle_ai_goal_start(_: u32, _: Server, _: Entity) {}
-    /// Receives the unused goal stop callback required by the ABI.
-    async fn handle_ai_goal_stop(_: u32, _: Server, _: Entity) {}
-    /// Receives the unused goal tick callback required by the ABI.
-    async fn handle_ai_goal_tick(_: u32, _: Server, _: Entity) {}
-    /// PumpGsit contributes no world generation phase.
-    async fn handle_generate_phase(_: u32, _: GenerationPhase, _: ChunkBuffer) {}
 }
 
-impl exports::pumpkin::plugin::gametest_callbacks::Guest for PumpGsit {
-    /// Receives the unused void GameTest callback.
-    fn invoke_void(_: gametest::VoidCallbackId) {}
-    /// Receives the unused synchronous GameTest callback.
-    fn invoke_test(_: gametest::TestCallbackId, _: Test) {}
-    /// Receives the unused asynchronous GameTest callback.
-    async fn invoke_async_test(_: gametest::AsyncTestCallbackId, _: Test) {}
-    /// No block predicates are registered.
-    fn invoke_block_predicate(_: gametest::BlockPredicateCallbackId, _: BlockPermutation) -> bool {
-        false
-    }
-    /// No entity predicates are registered.
-    fn invoke_entity_predicate(_: gametest::EntityPredicateCallbackId, _: &Entity) -> bool {
-        false
-    }
-}
-bindings::export!(PumpGsit with_types_in bindings);
+pumpkin_plugin_api::register_plugin!(PumpGsit);

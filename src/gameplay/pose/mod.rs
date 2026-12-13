@@ -2,20 +2,16 @@
 //! remains mounted on the server and keeps their camera, inventory and entity flags.
 mod protocol;
 
-use crate::bindings::pumpkin::plugin::{
-    attributes::Attribute,
-    common::{BlockPos, Hand, Position},
-    entity_types::EntityType,
-    item_stack::ItemStack,
-    java_packets::{self as packets, ClientboundPacket as Packet},
-    player::{JavaMinecraftVersion, JavaPlayer, Player},
-    server::Server,
-    sounds::{Sound, SoundCategory},
-    statistics::CustomStatistic,
-    uuid::Uuid,
-    world::{self, Entity, EquipmentSlot, World},
-};
 use crate::state::State;
+use pumpkin_plugin_api::{
+    Attribute, CustomStatistic, Entity, EntityType, ItemStack, JavaMinecraftVersion, JavaPlayer,
+    Player, Server, World,
+    common::{BlockPos, Hand, Position},
+    host::sounds::{Sound, SoundCategory},
+    java_packets::{self as packets, ClientboundPacket as Packet},
+    uuid::Uuid,
+    world::{self, EquipmentSlot},
+};
 use std::{
     collections::{BTreeMap, BTreeSet, btree_map::Entry},
     sync::Arc,

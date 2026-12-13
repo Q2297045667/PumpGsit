@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the configured guest, type-check its Pumpkin/WASI ABI and stage both downloads.
+# Build the configured guest, validate its Wasm and WASI imports and stage both downloads.
 set -euo pipefail
 # shellcheck source=/dev/null
 source .github/plugin.env
@@ -15,8 +15,19 @@ component="$target_dir/$target/release/$library.wasm"
 cargo fmt --all -- --check
 cargo clippy --release --locked --package "$CARGO_PACKAGE" --lib --target "$target" -- -D warnings
 cargo build --release --locked --package "$CARGO_PACKAGE" --lib --target "$target"
-bash .github/scripts/check-abi.sh "$component"
-wasm-tools component wit "$component" > "$target_dir/$PLUGIN_NAME.component.wit"
+wasm-tools validate --features all "$component"
+actual="$target_dir/$PLUGIN_NAME.component.wit"
+wasm-tools component wit "$component" > "$actual"
+for interface in filesystem/types sockets/types sockets/ip-name-lookup; do
+    grep -E "^  import wasi:${interface}@0\\.3\\.[0-9]+;$" "$actual" > /dev/null || {
+        echo "Missing required WASI 0.3 import: $interface" >&2
+        exit 1
+    }
+done
+if grep '^  import wasi:' "$actual" | grep -vE '@0\.3\.[0-9]+;$'; then
+    echo 'The component imports a WASI interface outside 0.3.' >&2
+    exit 1
+fi
 
 # Prepare the complete bundle before replacing the previous build's downloads.
 stage=$(mktemp -d "$target_dir/.plugin-build.XXXXXXXX")

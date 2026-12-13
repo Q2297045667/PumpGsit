@@ -1,19 +1,14 @@
 //! Real server-side vehicles for block seats and consenting player stacks.
 use super::{crawl, pose};
 use crate::{
-    bindings::pumpkin::plugin::{
-        common::{BlockPos, GameMode, Hand, Position},
-        entity_types::EntityType,
-        player::Player,
-        server::Server,
-        uuid::Uuid,
-        world::{self, BlockDirection, BlockState, World},
-    },
-    config,
-    config::MaterialRule,
-    preferences::enabled,
-    state::State,
-    storage::Preference,
+    config, config::MaterialRule, preferences::enabled, state::State, storage::Preference,
+};
+use pumpkin_plugin_api::{
+    Attribute, BlockDirection, BlockState, EntityType, Player, Server, World,
+    common::{BlockPos, GameMode, Hand, Position},
+    server::CommandSender,
+    uuid::Uuid,
+    world,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -203,9 +198,10 @@ fn supporting_block(world: &World, (x, y, z): Position) -> BlockPos {
 
 /// Determines the clicked top face and exact location from the current look ray.
 fn click_target(player: &Player, pos: BlockPos) -> Option<Position> {
-    let reach = player.as_entity().as_living()?.get_attribute_value(
-        crate::bindings::pumpkin::plugin::attributes::Attribute::BlockInteractionRange,
-    );
+    let reach = player
+        .as_entity()
+        .as_living()?
+        .get_attribute_value(Attribute::BlockInteractionRange);
     if !reach.is_finite() || reach <= 0.0 {
         return None;
     }
@@ -825,10 +821,7 @@ pub async fn before_teleport(player: &Player, server: &Server) -> bool {
             return false;
         }
         server
-            .execute_command(
-                format!("ride {name} dismount"),
-                crate::bindings::pumpkin::plugin::server::CommandSender::Console,
-            )
+            .execute_command(format!("ride {name} dismount"), CommandSender::Console)
             .await;
         if mounted(player, vehicle) {
             return false;

@@ -4,7 +4,7 @@ pub(crate) mod events;
 pub(crate) mod pose;
 pub(crate) mod seat;
 
-use crate::bindings::pumpkin::plugin::{player::Player, server::Server};
+use pumpkin_plugin_api::{Player, Server};
 
 /// Clears owned effects without relocating a dead or teleporting player.
 async fn cleanup(player: &Player, server: &Server) {

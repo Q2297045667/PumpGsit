@@ -2,7 +2,8 @@
 mod mysql;
 mod sqlite;
 
-use crate::{bindings::pumpkin::plugin::uuid, config::Database};
+use crate::config::Database;
+use pumpkin_plugin_api::uuid;
 use std::path::Path;
 
 /// Order of the three flags returned by the snapshot query.
