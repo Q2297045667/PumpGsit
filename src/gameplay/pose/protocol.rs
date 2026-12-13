@@ -1,4 +1,4 @@
-//! Java 26.3 packet encodings for the handful of packets the 0.2 host cannot serialize.
+//! Java 26.4 packet encodings for the handful of packets the 0.2 host cannot serialize.
 
 use crate::bindings::pumpkin::plugin::{
     common::{BlockPos, Position},
@@ -42,9 +42,9 @@ pub(super) fn profile(owner: &Player, id: Uuid) -> Vec<u8> {
     out
 }
 
-/// Registers an unlisted player profile on a 26.3 connection (protocol 777).
+/// Registers an unlisted player profile on a 26.4 connection (protocol 778).
 pub(super) fn add_profile(client: &JavaPlayer, data: &[u8]) {
-    client.send_raw_packet(71, data);
+    client.send_raw_packet(72, data);
 }
 
 /// Packs a signed block position exactly as the Java optional sleeping-position tracker expects.
@@ -62,7 +62,7 @@ pub(super) fn scale(client: &JavaPlayer, entity: u32, value: f64) {
     out.extend_from_slice(&[1, 30]); // one attribute, minecraft:scale
     out.extend_from_slice(&value.to_be_bytes());
     out.push(0);
-    client.send_raw_packet(134, &out);
+    client.send_raw_packet(135, &out);
 }
 
 /// Updates the body and the independent head yaw on a virtual player.
@@ -71,10 +71,10 @@ pub(super) fn rotation(client: &JavaPlayer, entity: u32, body: u8, head: u8, pit
     varint(&mut out, entity);
     let prefix = out.len();
     out.extend_from_slice(&[body, pitch, 1]);
-    client.send_raw_packet(57, &out);
+    client.send_raw_packet(58, &out);
     out.truncate(prefix);
     out.push(head);
-    client.send_raw_packet(85, &out);
+    client.send_raw_packet(86, &out);
 }
 
 /// Teleports the avatar back after the client snaps a sleeper to its fictitious bed.
@@ -86,15 +86,15 @@ pub(super) fn correct_sleeper(client: &JavaPlayer, id: u32, pos: Position) {
     }
     // Zero velocity, yaw and pitch, no relative movement flags and on-ground=false.
     out.extend_from_slice(&[0; 37]);
-    client.send_raw_packet(128, &out);
+    client.send_raw_packet(129, &out);
 }
 
-/// Mirrors the default 26.3 hand animation for six ticks on the visual avatar.
+/// Mirrors the default 26.4 hand animation for six ticks on the visual avatar.
 pub(super) fn swing(client: &JavaPlayer, entity: u32, off_hand: bool) {
     let mut out = Vec::new();
     varint(&mut out, entity);
     out.extend_from_slice(&[u8::from(off_hand), 1, 6]);
-    client.send_raw_packet(123, &out);
+    client.send_raw_packet(124, &out);
 }
 
 #[cfg(test)]

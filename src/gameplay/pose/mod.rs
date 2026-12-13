@@ -1,4 +1,4 @@
-//! Per-viewer Java 26.3 avatars for the four stationary poses. The real player
+//! Per-viewer Java 26.4 avatars for the four stationary poses. The real player
 //! remains mounted on the server and keeps their camera, inventory and entity flags.
 mod protocol;
 
@@ -191,7 +191,7 @@ fn angle(degrees: f32) -> u8 {
 fn client(player: &Player) -> Option<JavaPlayer> {
     player
         .as_java()
-        .filter(|java| matches!(java.get_version(), JavaMinecraftVersion::V263))
+        .filter(|java| matches!(java.get_version(), JavaMinecraftVersion::V264))
 }
 
 /// Captures current entity flags so changing the render visibility preserves gameplay flags.
@@ -316,7 +316,7 @@ impl Session {
             java,
             &self.avatar,
             self.profile_id,
-            159,
+            161,
             self.location(),
             0.,
             0.,
@@ -560,7 +560,7 @@ pub async fn start_at(
     surface: Position,
 ) -> Result<(), String> {
     if client(player).is_none() {
-        return Err("Java 26.3 required".into());
+        return Err("Java 26.4 required".into());
     }
     let world = player.get_world();
     let owner = player.get_id();

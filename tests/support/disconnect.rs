@@ -1,4 +1,4 @@
-//! Java protocol 777 acceptance for seats, poses, restart positions and clickable chat components.
+//! Java protocol 778 acceptance for seats, poses, restart positions and clickable chat components.
 
 use crate::support::{Server, boot, data_dir};
 use std::{
@@ -10,7 +10,7 @@ use std::{
 };
 use tempfile::tempdir;
 
-const PLAYER_ENTITY_TYPE: u32 = 159; // minecraft:player in the Java 26.3 entity registry
+const PLAYER_ENTITY_TYPE: u32 = 161; // minecraft:player in the Java 26.4 entity registry
 
 /// Encodes a nonnegative Minecraft VarInt for a packet length or numeric field.
 fn varint(mut value: u32) -> Vec<u8> {
@@ -93,7 +93,7 @@ impl Player {
             feedback: String::new(),
             pong: 0,
         };
-        let mut handshake = varint(777);
+        let mut handshake = varint(778);
         handshake.extend(string("127.0.0.1"));
         handshake.extend(port.to_be_bytes());
         handshake.push(2);
@@ -136,6 +136,7 @@ impl Player {
                 settings.extend([3, 0, 1, 127, 1, 0, 1, 0]);
                 self.send(0, &settings);
             }
+            (Phase::Login, 6) => self.send(5, &[]),
             (Phase::Login, 3) => panic!("Expected test server to disable compression"),
             (Phase::Config, 15) => self.send(7, &[0]),
             (Phase::Config, 4 | 5) => self.send(id, payload),
@@ -152,15 +153,15 @@ impl Player {
                     self.player_entities.push(entity);
                 }
             }
-            (Phase::Play, 78) => {
+            (Phase::Play, 79) => {
                 // remove_entities
                 for _ in 0..integer(&mut body) {
                     let entity = integer(&mut body);
                     self.player_entities.retain(|&id| id != entity);
                 }
             }
-            (Phase::Play, 50) => self.entity = Some(u32::from_be_bytes(take(&mut body))),
-            (Phase::Play, 73) => {
+            (Phase::Play, 51) => self.entity = Some(u32::from_be_bytes(take(&mut body))),
+            (Phase::Play, 74) => {
                 let mut ack = varint(integer(&mut body));
                 let xyz: [u8; 24] = take(&mut body);
                 self.position = Some(std::array::from_fn(|i| {
@@ -172,8 +173,8 @@ impl Player {
                 self.send(0, &ack);
                 self.send(44, &[]);
             }
-            (Phase::Play, 124) => self.feedback = String::from_utf8_lossy(payload).into_owned(),
-            (Phase::Play, 109) => {
+            (Phase::Play, 125) => self.feedback = String::from_utf8_lossy(payload).into_owned(),
+            (Phase::Play, 110) => {
                 let vehicle = integer(&mut body);
                 let riders = (0..integer(&mut body))
                     .map(|_| integer(&mut body))
@@ -184,11 +185,11 @@ impl Player {
                     self.vehicle = None;
                 }
             }
-            (Phase::Play, 63) => self.pong = u64::from_be_bytes(take(&mut body)),
-            (Phase::Play, 45) => self.send(28, payload),
-            (Phase::Play, 62) => self.send(45, payload),
-            (Phase::Play, 11) => self.send(11, &5f32.to_be_bytes()),
-            (Phase::Login, 0) | (Phase::Config, 2) | (Phase::Play, 32) => {
+            (Phase::Play, 64) => self.pong = u64::from_be_bytes(take(&mut body)),
+            (Phase::Play, 46) => self.send(28, payload),
+            (Phase::Play, 63) => self.send(45, payload),
+            (Phase::Play, 12) => self.send(11, &5f32.to_be_bytes()),
+            (Phase::Login, 0) | (Phase::Config, 2) | (Phase::Play, 33) => {
                 panic!("Client disconnected: {}", String::from_utf8_lossy(payload))
             }
             _ => {}

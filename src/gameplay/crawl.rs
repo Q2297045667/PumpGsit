@@ -301,7 +301,7 @@ async fn refresh(player: &Player, to: Position) {
     let Some(java) = player.as_java() else {
         return;
     };
-    if java.get_version() != JavaMinecraftVersion::V263 {
+    if java.get_version() != JavaMinecraftVersion::V264 {
         return;
     }
     let key = id(player);
@@ -346,7 +346,7 @@ async fn refresh(player: &Player, to: Position) {
 }
 
 /// Updates or creates client-only shulkers. No helper entity is saved to the world
-/// or broadcast to other players. Metadata indices/types are those of Java 26.3.
+/// or broadcast to other players. Metadata indices/types are those of Java 26.4.
 async fn place(
     java: &JavaPlayer,
     owner: Uuid,
@@ -370,7 +370,7 @@ async fn place(
                         high: owner.high ^ 0x47534954,
                         low: owner.low ^ u64::from(id as u32),
                     },
-                    r_type: 115,
+                    r_type: 117,
                     position,
                     velocity: "[0,0,0]".into(),
                     pitch: 0,
@@ -402,7 +402,7 @@ async fn place(
 }
 
 /// Sends an absolute move via Pumpkin's Java player API. Its v0.2 typed serializer
-/// omits CTeleportEntity; Java 26.3 packet 128 carries a VarInt, six doubles,
+/// omits CTeleportEntity; Java 26.4 packet 129 carries a VarInt, six doubles,
 /// two floats, a zero relative-flags bitset and the on-ground boolean.
 fn move_box(java: &JavaPlayer, id: i32, position: Position) {
     let mut bytes = Vec::with_capacity(66);
@@ -416,7 +416,7 @@ fn move_box(java: &JavaPlayer, id: i32, position: Position) {
         bytes.extend_from_slice(&number.to_be_bytes());
     }
     bytes.extend_from_slice(&[0; 13]);
-    java.send_raw_packet(128, &bytes);
+    java.send_raw_packet(129, &bytes);
 }
 
 /// Removes every ID in this session in one typed packet to the owning player.

@@ -198,7 +198,7 @@ listeners! {
             false
         }
     }
-    EntityDamageByEntity => get_entity_damage_by_entity, set_entity_damage_by_entity(&e): |e| {
+    EntityDamageByEntity => get_entity_damage_by_entity, set_entity_damage_by_entity(e): |e| {
         !config().pose.interact && seat::activity_by_id(e.damager_id as u32).is_some_and(Activity::is_pose)
     }
     ProjectileLaunch => get_projectile_launch, set_projectile_launch(e): |e| {

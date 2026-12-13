@@ -49,7 +49,7 @@ Messages:
 
 PumpGsit:
   help: "Use /sit, /lay, /legsup, /bellyflop, /spin or /crawl. Repeat the current command to get up. Change click and sneak preferences with /sit toggle, /sit playertoggle or /crawl toggle [on|off]. Open /gsitprefs to view your settings."
-  edition: "This posture requires a Java 26.3 client."
+  edition: "This posture requires a Java 26.4 client."
   target: "Specify an online player's name or the original player's UUID."
   bad_config: "Could not reload PumpGsit. The previous settings are still active."
   prefs-title: "Interaction preferences"

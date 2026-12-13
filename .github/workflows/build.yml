@@ -32,7 +32,7 @@ jobs:
     permissions:
       contents: read
     env:
-      RUSTUP_TOOLCHAIN: 1.100.0
+      RUSTUP_TOOLCHAIN: 1.100.1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -46,14 +46,14 @@ jobs:
         run: |
           mkdir lint-tools
           curl -fsSL --retry 3 -o actionlint.tar.gz https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
-          curl -fsSL --retry 3 -o lint-tools/shfmt https://github.com/mvdan/sh/releases/download/v3.14.1/shfmt_v3.14.1_linux_amd64
-          curl -fsSL --retry 3 -o typos.tar.gz https://github.com/crate-ci/typos/releases/download/v1.52.2/typos-v1.52.2-x86_64-unknown-linux-musl.tar.gz
+          curl -fsSL --retry 3 -o lint-tools/shfmt https://github.com/mvdan/sh/releases/download/v3.15.0/shfmt_v3.15.0_linux_amd64
+          curl -fsSL --retry 3 -o typos.tar.gz https://github.com/crate-ci/typos/releases/download/v1.53.0/typos-v1.53.0-x86_64-unknown-linux-musl.tar.gz
           curl -fsSL --retry 3 -o cargo-machete.tar.gz https://github.com/bnjbvr/cargo-machete/releases/download/v0.10.1/cargo-machete-v0.10.1-x86_64-unknown-linux-musl.tar.gz
           sha256sum -c <<'CHECKSUMS'
-          3b13d1291281d39d01822e54035636487a7a0f228e70097899b1e33aeb0e7e93  typos.tar.gz
+          e9f7ad767336661a22b4977e929bdb8fef3d3d1ddb630e0cace651058e762681  typos.tar.gz
           785d381985140ffa172246d82089adeb7f2eb9c774d961c48f77a4494023afb5  cargo-machete.tar.gz
           8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  actionlint.tar.gz
-          76e77641faa025814b77f153b29796b8e6fa2fca03e0c76a691608b86c7ea7bf  lint-tools/shfmt
+          f2492d84c0608cccadabf7b1f94f0b669352f17c5d19ecac5f1418b6835f5e41  lint-tools/shfmt
           CHECKSUMS
           tar -xzf actionlint.tar.gz -C lint-tools actionlint
           tar -xzf typos.tar.gz -C lint-tools ./typos
@@ -74,7 +74,7 @@ jobs:
       release_tag: ${{ steps.version.outputs.release_tag }}
       plugin_version: ${{ steps.version.outputs.plugin_version }}
     env:
-      RUSTUP_TOOLCHAIN: 1.100.0
+      RUSTUP_TOOLCHAIN: 1.100.1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -129,14 +129,14 @@ jobs:
           RELEASE_TAG: ${{ steps.version.outputs.release_tag }}
         run: bash .github/scripts/build-changes.sh >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Install WASI SDK 34.0 and wasm-tools 1.263.0
+      - name: Install WASI SDK 35.0 and wasm-tools 1.264.0
         working-directory: ${{ runner.temp }}
         run: |
-          curl -fsSL --retry 3 -o wasi-sdk.tar.gz https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/wasi-sdk-34.0-x86_64-linux.tar.gz
-          curl -fsSL --retry 3 -o wasm-tools.tar.gz https://github.com/bytecodealliance/wasm-tools/releases/download/v1.263.0/wasm-tools-1.263.0-x86_64-linux.tar.gz
+          curl -fsSL --retry 3 -o wasi-sdk.tar.gz https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-35/wasi-sdk-35.0-x86_64-linux.tar.gz
+          curl -fsSL --retry 3 -o wasm-tools.tar.gz https://github.com/bytecodealliance/wasm-tools/releases/download/v1.264.0/wasm-tools-1.264.0-x86_64-linux.tar.gz
           sha256sum -c <<'CHECKSUMS'
-          b761e3a0721dbae9c09a0059e5fdb2bf917d1b4a8a7b430fb3b5aafb0984b2c4  wasi-sdk.tar.gz
-          21c036c1740a0552124c79c6e2170cb61c5b016005671a6d5bc06cf642165431  wasm-tools.tar.gz
+          92848e3c1e3ba924d88489232ab916af7e7ff143ae9dd5f0e437ee0ba4e88d72  wasi-sdk.tar.gz
+          cd8f0476b2cf39b5ea938b1617cfd26b288323049ba623db111b49da718fd4a1  wasm-tools.tar.gz
           CHECKSUMS
           mkdir wasi-sdk wasm-tools
           tar -xzf wasi-sdk.tar.gz -C wasi-sdk --strip-components=1
@@ -153,7 +153,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Pumpkin-MC/Pumpkin
-          ref: 1089e808080d626082931e00d9e56958abad4791
+          ref: 6f6321a824462476d958f854b29c11bf005e6993
           path: pumpkin-api
           sparse-checkout: crates/pumpkin-plugin-wit/v0.2
           persist-credentials: false
